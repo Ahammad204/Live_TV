@@ -19,7 +19,7 @@ function jsonResponse(body, status = 200) {
 }
 
 export const config = {
-  runtime: 'nodejs18.x',
+  runtime: 'nodejs',
 };
 
 export default async function handler(req) {
