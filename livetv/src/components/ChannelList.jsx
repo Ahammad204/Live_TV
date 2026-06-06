@@ -1,6 +1,7 @@
-import { useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import ChannelCard from './ChannelCard';
 import CategoryFilter from './CategoryFilter';
+import VirtualChannelGrid from './VirtualChannelGrid';
 
 function SearchIcon({ className }) {
   return (
@@ -35,25 +36,45 @@ function EmptyState({ query }) {
   );
 }
 
+function filterChannels(channels, category, searchQuery, favorites) {
+  const q = searchQuery.trim().toLowerCase();
+  return channels.filter((ch) => {
+    if (category === 'Favorites') {
+      if (!favorites?.includes(ch.id)) return false;
+    } else if (category !== 'All' && ch.group !== category) {
+      return false;
+    }
+    if (q && !ch.name.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
+const VIRTUALIZE_THRESHOLD = 200;
+
 export default function ChannelList({
   channels = [],
   categories = ['All'],
   activeCategory = 'All',
   onCategoryChange,
+  searchQuery = '',
+  onSearchChange,
   activeChannel,
   onSelect,
   isLoading = false,
+  isFavorite,
+  favorites = [],
+  filteredCount,
+  hasActiveFilters = false,
+  onClearFilters,
+  scrollHeight,
 }) {
-  const [query, setQuery] = useState('');
+  const filtered = useMemo(
+    () => filterChannels(channels, activeCategory, searchQuery, favorites),
+    [channels, activeCategory, searchQuery, favorites]
+  );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return channels.filter((ch) => {
-      const matchCat = activeCategory === 'All' || ch.group === activeCategory;
-      const matchQuery = !q || ch.name.toLowerCase().includes(q);
-      return matchCat && matchQuery;
-    });
-  }, [channels, query, activeCategory]);
+  const count = typeof filteredCount === 'number' ? filteredCount : filtered.length;
+  const useVirtual = filtered.length > VIRTUALIZE_THRESHOLD;
 
   return (
     <div className="flex flex-col h-full bg-[#0a0a0a]">
@@ -62,8 +83,8 @@ export default function ChannelList({
           <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500 pointer-events-none" />
           <input
             type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            value={searchQuery}
+            onChange={(e) => onSearchChange?.(e.target.value)}
             placeholder="Search channels…"
             className="w-full pl-9 pr-3 py-2 bg-[#161616] border border-white/5 rounded-lg text-sm text-gray-100 placeholder:text-gray-500 focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/30 transition"
           />
@@ -77,15 +98,12 @@ export default function ChannelList({
           <span>
             {isLoading
               ? 'Loading…'
-              : `${filtered.length} channel${filtered.length === 1 ? '' : 's'}`}
+              : `${count} channel${count === 1 ? '' : 's'}`}
           </span>
-          {(query || activeCategory !== 'All') && (
+          {hasActiveFilters && (
             <button
               type="button"
-              onClick={() => {
-                setQuery('');
-                onCategoryChange?.('All');
-              }}
+              onClick={() => onClearFilters?.()}
               className="text-red-400 hover:text-red-300"
             >
               Clear filters
@@ -94,7 +112,10 @@ export default function ChannelList({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-3">
+      <div
+        className="flex-1 overflow-y-auto p-3"
+        ref={useVirtual ? undefined : undefined}
+      >
         {isLoading ? (
           <div className="grid grid-cols-2 gap-3">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -103,8 +124,15 @@ export default function ChannelList({
           </div>
         ) : filtered.length === 0 ? (
           <div className="grid grid-cols-2 gap-3">
-            <EmptyState query={query} />
+            <EmptyState query={searchQuery} />
           </div>
+        ) : useVirtual ? (
+          <VirtualChannelGrid
+            channels={filtered}
+            activeChannel={activeChannel}
+            onSelect={onSelect}
+            height={scrollHeight || 800}
+          />
         ) : (
           <div className="grid grid-cols-2 gap-3">
             {filtered.map((ch) => (

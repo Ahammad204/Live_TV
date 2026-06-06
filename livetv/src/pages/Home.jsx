@@ -1,28 +1,8 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useM3U } from '../hooks/useM3U';
+import { useTVContext } from '../context/TVContext';
 import ChannelList from '../components/ChannelList';
 import VideoPlayer from '../components/VideoPlayer';
-
-const PLAYLIST_URL = 'https://iptv-org.github.io/iptv/countries/bd.m3u';
-
-function MenuIcon({ className }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="4" y1="6" x2="20" y2="6" />
-      <line x1="4" y1="12" x2="20" y2="12" />
-      <line x1="4" y1="18" x2="20" y2="18" />
-    </svg>
-  );
-}
-
-function CloseIcon({ className }) {
-  return (
-    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <line x1="18" y1="6" x2="6" y2="18" />
-      <line x1="6" y1="6" x2="18" y2="18" />
-    </svg>
-  );
-}
 
 function InfoRow({ label, value }) {
   if (!value) return null;
@@ -34,45 +14,60 @@ function InfoRow({ label, value }) {
   );
 }
 
+function buildGroups(channels, favoritesCount) {
+  const set = new Set();
+  channels.forEach((c) => c.group && set.add(c.group));
+  const base = ['All', ...Array.from(set).sort()];
+  return favoritesCount > 0 ? ['Favorites', ...base] : base;
+}
+
+function filterChannels(channels, category, searchQuery, favorites) {
+  const q = searchQuery.trim().toLowerCase();
+  return channels.filter((ch) => {
+    if (category === 'Favorites') {
+      if (!favorites.includes(ch.id)) return false;
+    } else if (category !== 'All' && ch.group !== category) {
+      return false;
+    }
+    if (q && !ch.name.toLowerCase().includes(q)) return false;
+    return true;
+  });
+}
+
 export default function Home() {
-  const { channels, loading, error, refetch, groups } = useM3U(PLAYLIST_URL);
-  const [activeCategory, setActiveCategory] = useState('All');
-  const [activeChannel, setActiveChannel] = useState(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const { state, dispatch, isFavorite } = useTVContext();
+  const { channels, loading, error, refetch } = useM3U(state.playlistUrl);
 
   useEffect(() => {
-    if (!activeChannel && channels.length > 0) {
-      setActiveChannel(channels[0]);
+    if (channels !== state.channels) {
+      dispatch({ type: 'SET_CHANNELS', payload: channels });
     }
-  }, [channels, activeChannel]);
+  }, [channels, state.channels, dispatch]);
 
-  const sidebarProps = {
-    channels,
-    categories: groups,
-    activeCategory,
-    onCategoryChange: setActiveCategory,
-    activeChannel,
-    onSelect: (ch) => {
-      setActiveChannel(ch);
-      setSidebarOpen(false);
-    },
-    isLoading: loading,
-  };
+  useEffect(() => {
+    if (!state.activeChannel && state.channels.length > 0) {
+      const first = state.channels.find((c) => c && c.url) || state.channels[0];
+      if (first) dispatch({ type: 'SET_ACTIVE_CHANNEL', payload: first });
+    }
+  }, [state.channels, state.activeChannel, dispatch]);
+
+  const groups = useMemo(
+    () => buildGroups(state.channels, state.favorites.length),
+    [state.channels, state.favorites.length]
+  );
+
+  const filteredCount = useMemo(
+    () => filterChannels(state.channels, state.activeCategory, state.searchQuery, state.favorites).length,
+    [state.channels, state.activeCategory, state.searchQuery, state.favorites]
+  );
+
+  const hasActiveFilters = state.searchQuery || state.activeCategory !== 'All';
 
   return (
-    <div className="h-screen w-screen flex bg-[#0f0f0f] text-gray-100 overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setSidebarOpen((v) => !v)}
-        aria-label="Toggle channel list"
-        className="lg:hidden fixed top-3 left-3 z-40 p-2 rounded-md bg-black/70 backdrop-blur text-white border border-white/10"
-      >
-        {sidebarOpen ? <CloseIcon className="w-5 h-5" /> : <MenuIcon className="w-5 h-5" />}
-      </button>
-
-      {sidebarOpen && (
+    <div className="h-full flex bg-[#0f0f0f] text-gray-100">
+      {state.sidebarOpen && (
         <div
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => dispatch({ type: 'CLOSE_SIDEBAR' })}
           className="lg:hidden fixed inset-0 bg-black/60 backdrop-blur-sm z-30"
         />
       )}
@@ -81,15 +76,36 @@ export default function Home() {
         className={[
           'fixed lg:static inset-y-0 left-0 z-30 w-80 shrink-0 border-r border-white/5',
           'transform transition-transform duration-300 ease-out',
-          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
+          'pt-16 lg:pt-0',
+          state.sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
         ].join(' ')}
       >
-        <ChannelList {...sidebarProps} />
+        <ChannelList
+          channels={state.channels}
+          categories={groups}
+          activeCategory={state.activeCategory}
+          onCategoryChange={(c) => dispatch({ type: 'SET_CATEGORY', payload: c })}
+          searchQuery={state.searchQuery}
+          onSearchChange={(q) => dispatch({ type: 'SET_SEARCH', payload: q })}
+          activeChannel={state.activeChannel}
+          onSelect={(ch) => {
+            dispatch({ type: 'SET_ACTIVE_CHANNEL', payload: ch });
+            dispatch({ type: 'CLOSE_SIDEBAR' });
+          }}
+          isLoading={loading}
+          isFavorite={isFavorite}
+          filteredCount={filteredCount}
+          hasActiveFilters={hasActiveFilters}
+          onClearFilters={() => {
+            dispatch({ type: 'SET_SEARCH', payload: '' });
+            dispatch({ type: 'SET_CATEGORY', payload: 'All' });
+          }}
+        />
       </aside>
 
       <main className="flex-1 min-w-0 flex flex-col bg-[#0f0f0f] overflow-y-auto">
         <div className="p-4 lg:p-6 pb-4">
-          <VideoPlayer channel={activeChannel} />
+          <VideoPlayer channel={state.activeChannel} />
         </div>
 
         <div className="px-4 lg:px-6 pb-8">
@@ -102,45 +118,45 @@ export default function Home() {
             </div>
           )}
 
-          {activeChannel ? (
+          {state.activeChannel ? (
             <section className="bg-[#161616] border border-white/5 rounded-xl p-5 lg:p-6">
               <div className="flex items-start gap-4">
                 <div className="w-16 h-16 lg:w-20 lg:h-20 shrink-0 rounded-lg bg-[#0a0a0a] flex items-center justify-center overflow-hidden">
-                  {activeChannel.logo ? (
+                  {state.activeChannel.logo ? (
                     <img
-                      src={activeChannel.logo}
-                      alt={activeChannel.name}
+                      src={state.activeChannel.logo}
+                      alt={state.activeChannel.name}
                       className="w-full h-full object-contain p-2"
                       onError={(e) => { e.currentTarget.style.display = 'none'; }}
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-gray-600 text-2xl font-bold">
-                      {activeChannel.name?.[0]?.toUpperCase() || 'TV'}
+                      {state.activeChannel.name?.[0]?.toUpperCase() || 'TV'}
                     </div>
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
                   <h1 className="text-xl lg:text-2xl font-bold text-white leading-tight">
-                    {activeChannel.name}
+                    {state.activeChannel.name}
                   </h1>
-                  {activeChannel.group && (
+                  {state.activeChannel.group && (
                     <span className="inline-block mt-2 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide rounded bg-red-600/15 text-red-300 border border-red-500/20">
-                      {activeChannel.group}
+                      {state.activeChannel.group}
                     </span>
                   )}
                 </div>
               </div>
 
               <div className="mt-5 pt-5 border-t border-white/5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <InfoRow label="Country" value={activeChannel.country} />
-                <InfoRow label="Language" value={activeChannel.language} />
-                <InfoRow label="Category" value={activeChannel.group} />
-                <InfoRow label="Channel ID" value={activeChannel.id} />
+                <InfoRow label="Country" value={state.activeChannel.country} />
+                <InfoRow label="Language" value={state.activeChannel.language} />
+                <InfoRow label="Category" value={state.activeChannel.group} />
+                <InfoRow label="Channel ID" value={state.activeChannel.id} />
               </div>
             </section>
           ) : (
             <div className="bg-[#161616] border border-white/5 rounded-xl p-8 text-center text-gray-400">
-              Select a channel from the list to start watching.
+              {loading ? 'Loading channels…' : 'Select a channel from the list to start watching.'}
             </div>
           )}
         </div>
